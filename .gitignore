@@ -5,6 +5,7 @@
 !/prog.mem
 !/CourseLab.srcs/
 !/docs/
+!/README.md
 
 # В srcs оставляем RTL, testbench, ограничения, описание IP и данные памяти.
 /CourseLab.srcs/**
