@@ -1,20 +1,48 @@
-/.Xil/
-/CourseLab.cache/
-/CourseLab.gen/
-/CourseLab.hw/
-/CourseLab.ip_user_files/
-/CourseLab.runs/
-/CourseLab.sim/
+# В корне публикуются исходники, документация и необходимые файлы проекта.
+/*
+!/.gitignore
+!/CourseLab.xpr
+!/prog.mem
+!/CourseLab.srcs/
+!/docs/
 
-/*.jou
-/*.log
-/*.pb
-/tight_setup_hold_pins.txt
+# В srcs оставляем RTL, testbench, ограничения, описание IP и данные памяти.
+/CourseLab.srcs/**
+!/CourseLab.srcs/**/
+!/CourseLab.srcs/**/*.v
+!/CourseLab.srcs/**/*.sv
+!/CourseLab.srcs/**/*.vh
+!/CourseLab.srcs/**/*.svh
+!/CourseLab.srcs/**/*.xdc
+!/CourseLab.srcs/**/*.xci
+!/CourseLab.srcs/**/*.mem
+!/CourseLab.srcs/**/*.hex
+!/CourseLab.srcs/**/*.coe
+!/CourseLab.srcs/**/*.mif
+!/CourseLab.srcs/**/*.dat
 
-/work/sim_*/
-/work/*.jou
-/work/*.log
-/outputs/**/*.dcp
+# Отдельные стенды и локальные эталоны incremental synthesis.
+/CourseLab.srcs/experiments/
+/CourseLab.srcs/utils_1/
 
-/AGENTS.md
-/work/agent/
+# Локальные настройки и следы инструментов не публикуются и внутри srcs/docs.
+**/.Xil/
+**/.agents/
+**/.codex/
+**/.cursor/
+**/.claude/
+**/.vscode/
+**/.idea/
+**/__pycache__/
+**/AGENTS.md
+**/SKILL.md
+**/*.log
+**/*.jou
+**/*.pb
+**/*.dcp
+**/*.wdb
+**/*.wcfg
+**/*.pyc
+**/*.tmp
+**/*.bak
+**/*~

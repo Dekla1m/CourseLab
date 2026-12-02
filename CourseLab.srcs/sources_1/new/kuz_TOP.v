@@ -38,9 +38,16 @@ module kuz_TOP(
     reg [1279:0] active_round_keys;
     reg          keys_loaded;
     reg          btn_mode;
+    reg          key_write_pending;
+
+    // Отдельное разрешение на каждые 128 бит. Запрет объединения сохраняет
+    // локальные копии регистра, иначе синтез снова соберёт один общий драйвер.
+    (* DONT_TOUCH = "TRUE" *) reg [9:0] key_write_enable;
+    wire key_write_request;
 
     assign round_keys_ready = !rst && keys_loaded && !key_update_pending;
-    assign round_keys_input_ready = !rst && key_update_pending && !busy_all_message;
+    // Источник удерживает valid и весь набор ключей до фронта фактической записи.
+    assign round_keys_input_ready = !rst && key_update_pending && key_write_pending;
 
     assign enc_input_valid = data_input_valid && round_keys_ready && !switch_now && !mode_dec;
     assign dec_input_valid = data_input_valid && round_keys_ready && !switch_now &&  mode_dec;
@@ -55,16 +62,38 @@ module kuz_TOP(
     assign key_update_allowed = !rst && !key_update_pending && !busy_all_message &&
                                 !(data_input_valid && data_input_ready);
 
-    // Активный набор обновляется целиком. После сброса он закрыт флагом keys_loaded.
+    // Подготовка разрешений занимает один такт. Подтверждение и keys_loaded
+    // относятся к следующему фронту, когда локальные группы записывают ключи.
+    assign key_write_request = !rst && round_keys_input_valid &&
+                               key_update_pending && !key_write_pending;
+
     always @(posedge clk) begin
-        if (rst)
-            keys_loaded <= 1'b0;
-        else if (round_keys_input_valid && round_keys_input_ready) begin
-            active_round_keys <= round_keys_input;
-            keys_loaded       <= 1'b1;
+        if (rst) begin
+            key_write_pending <= 1'b0;
+            key_write_enable <= 10'd0;
+        end
+        else begin
+            key_write_pending <= key_write_request;
+            key_write_enable <= {10{key_write_request}};
         end
     end
 
+    always @(posedge clk) begin
+        if (rst)
+            keys_loaded <= 1'b0;
+        else if (round_keys_input_valid && round_keys_input_ready)
+            keys_loaded <= 1'b1;
+    end
+
+    genvar key_index;
+    generate
+        for (key_index = 0; key_index < 10; key_index = key_index + 1) begin : key_bank
+            always @(posedge clk)
+                if (key_write_enable[key_index])
+                    active_round_keys[key_index * 128 +: 128] <=
+                        round_keys_input[key_index * 128 +: 128];
+        end
+    endgenerate
 
     Encrypt_TOP encrypter (
         .clk(clk),

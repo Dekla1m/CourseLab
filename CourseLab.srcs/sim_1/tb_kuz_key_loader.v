@@ -194,9 +194,10 @@ module tb_kuz_key_loader;
         accept_keys;
         pass_test;
 
-        begin_test("REPEATED KEY COMPLETES WITHOUT REEXPANSION");
+        begin_test("REPEATED KEY COMPLETES AFTER FULL EXPANSION");
         send_key(RFC_KEYS[1279:1024]);
-        expect_keys(RFC_KEYS, 16);
+        // Полный расчёт на clk_keys и передача подтверждения между доменами.
+        expect_keys(RFC_KEYS, 90);
         accept_keys;
         pass_test;
 

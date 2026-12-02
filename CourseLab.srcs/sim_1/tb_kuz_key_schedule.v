@@ -120,10 +120,11 @@ module tb_kuz_key_schedule;
         check(round_keys === RFC_KEYS, "Parallel key order or value mismatch");
         pass_test;
 
-        begin_test("REPEATED KEY REUSES THE PREPARED SET");
+        begin_test("REPEATED KEY IS EXPANDED AGAIN");
         send_key(RFC_KEY);
-        check(round_keys_ready === 1 && key_input_ready === 1, "Repeated key triggered expansion");
-        check(round_keys === RFC_KEYS, "Repeated key changed the parallel bus");
+        // Повторный ключ проходит тот же полный расчёт, что и новый.
+        expect_preparation;
+        check(round_keys === RFC_KEYS, "Repeated key expansion differs from the reference");
         pass_test;
 
         begin_test("RESET DURING REPLACEMENT AND RELOAD");

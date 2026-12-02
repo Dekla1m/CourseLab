@@ -1,11 +1,14 @@
-set_property -dict {PACKAGE_PIN E3 IOSTANDARD LVCMOS33} [get_ports clk]
-create_clock -period 10.000 -name sys_clk_pin -waveform {0.000 5.000} [get_ports clk]
+# Тактовый вход 100 МГц
+set_property -dict {PACKAGE_PIN E3 IOSTANDARD LVCMOS33} [get_ports CLK]
+create_clock -name sys_clk_pin -period 10.000 [get_ports CLK]
 
-set_property -dict {PACKAGE_PIN C12 IOSTANDARD LVCMOS33} [get_ports rst]
+# Аппаратный сброс, активный ноль
+set_property -dict {PACKAGE_PIN C12 IOSTANDARD LVCMOS33} [get_ports SYS_NRST]
 
-#set_property -dict {PACKAGE_PIN N17 IOSTANDARD LVCMOS33} [get_ports BTN_0]
-#set_property -dict {PACKAGE_PIN M18 IOSTANDARD LVCMOS33} [get_ports BTN_1]
+# UART
+set_property -dict {PACKAGE_PIN C4 IOSTANDARD LVCMOS33} [get_ports UART_RXD]
+set_property -dict {PACKAGE_PIN D4 IOSTANDARD LVCMOS33} [get_ports UART_TXD]
 
-#set_property -dict {PACKAGE_PIN C4 IOSTANDARD LVCMOS33} [get_ports UART_RXD]
-#set_property -dict {PACKAGE_PIN D4 IOSTANDARD LVCMOS33} [get_ports UART_TXD]
-
+# Кнопки
+set_property -dict {PACKAGE_PIN N17 IOSTANDARD LVCMOS33} [get_ports BTN_PROG]
+set_property -dict {PACKAGE_PIN M18 IOSTANDARD LVCMOS33} [get_ports BTN_MODE]

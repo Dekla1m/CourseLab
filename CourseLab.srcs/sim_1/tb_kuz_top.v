@@ -189,12 +189,18 @@ module tb_kuz_top;
 
             sample_edge;
             check(round_keys_ready === 0 && data_input_ready === 0 &&
-                  round_keys_input_ready === 1 && key_update_allowed === 0,
+                  round_keys_input_ready === 0 && key_update_allowed === 0,
                   "Data input opened while waiting for the key set");
 
             @(negedge clk);
             round_keys_input = keys;
             round_keys_input_valid = 1'b1;
+            sample_edge;
+            check(accepted_keys == previous_keys && round_keys_input_ready === 1 &&
+                  data_input_ready === 0,
+                  "Key preparation did not keep data input closed");
+
+            // Сохраняем набор до подтверждения фактической записи банка.
             sample_edge;
             check(accepted_keys == previous_keys + 1 && data_input_ready === 0,
                   "Key set was not written once while data input was closed");
@@ -204,8 +210,9 @@ module tb_kuz_top;
             key_update_pending = 1'b0;
             round_keys_input = ~keys;
             sample_edge;
-            check(round_keys_ready === 1 && data_input_ready === 1,
-                  "Installed keys did not open the data input");
+            check(round_keys_ready === 1 && data_input_ready === 1 &&
+                  dut.active_round_keys === keys,
+                  "Installed keys did not open the data input or were not retained");
         end
     endtask
 
@@ -487,6 +494,23 @@ module tb_kuz_top;
         load_keys(ZERO_KEYS);
         run_block(128'b0, 128'h98cc6b54dbcf7bd2f0800c1fab0677ef, 1'b1, ENC_LATENCY);
         check(accepted_keys == 3 && completed_blocks == 13, "Unexpected block or key count");
+        pass_test;
+
+        begin_test("RESET CANCELS PREPARED KEY WRITE");
+        @(negedge clk);
+        before_accept = accepted_keys;
+        key_update_pending = 1'b1;
+        round_keys_input = RFC_KEYS;
+        round_keys_input_valid = 1'b1;
+        sample_edge;
+        check(round_keys_input_ready === 1 && accepted_keys == before_accept,
+              "Prepared key was acknowledged too early");
+        reset_core;
+        check(accepted_keys == before_accept && round_keys_ready === 0 &&
+              round_keys_input_ready === 0,
+              "Reset left a prepared key write active");
+        load_keys(RFC_KEYS);
+        run_block(PLAIN_FIRST, CIPHER_FIRST, 1'b1, ENC_LATENCY);
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
