@@ -47,6 +47,9 @@ module tb_cpu_top;
     wire fault;
     reg button_mode;
     reg cpu_tx_full;
+    reg [9:0] cpu_rx_data;
+    reg cpu_rx_valid;
+    wire cpu_rx_ready;
     reg key_ready;
     reg block_ready;
     reg [127:0] result_data;
@@ -89,7 +92,7 @@ module tb_cpu_top;
     reg fw_protocol_error;
     integer fw_key_delay;
     integer fw_result_delay;
-    integer fw_user_key_delay;
+    integer fw_rx_index;
     integer fw_data_delay;
     integer fw_uart_delay;
     reg fw_user_key_given;
@@ -110,10 +113,14 @@ module tb_cpu_top;
         .events_in(events_in),
         .fault(fault),
         .button_mode(button_mode),
+        .button_key(1'b0),
 
         .cpu_tx_full(cpu_tx_full),
         .cpu_tx_data(cpu_tx_data),
         .cpu_tx_we(cpu_tx_we),
+        .cpu_rx_data(cpu_rx_data),
+        .cpu_rx_valid(cpu_rx_valid),
+        .cpu_rx_ready(cpu_rx_ready),
 
         .key_ready(key_ready),
         .key_data(key_data),
@@ -168,6 +175,9 @@ module tb_cpu_top;
                 check(cpu_tx_data === expected_tx[tx_seen], "CPU TX byte mismatch");
                 tx_seen = tx_seen + 1;
             end
+
+            if (firmware_test && cpu_rx_valid && cpu_rx_ready)
+                fw_rx_index = fw_rx_index + 1;
 
             if (key_valid) begin
                 check(cpu_en && key_ready && key_seen < expected_key_count,
@@ -227,17 +237,21 @@ module tb_cpu_top;
                 fw_result_delay = fw_result_delay - 1;
             end
 
-            if (rx_route == 2'd1 && control[0] && !fw_user_key_given) begin
+            cpu_rx_valid = 1'b0;
+            if (rx_route == 2'd1 && !fw_user_key_given) begin
                 fw_user_key_given = 1'b1;
                 if (fw_protocol_error)
                     errors_in = 9'h001;
-                else
-                    fw_user_key_delay = 3;
             end
-            if (fw_user_key_delay > 0) begin
-                if (fw_user_key_delay == 1)
-                    events_in[0] = 1'b1;
-                fw_user_key_delay = fw_user_key_delay - 1;
+            // Ключ приходит байтами; подтверждение применения даёт ответ на key_valid выше.
+            if (rx_route == 2'd1 && !fw_protocol_error && fw_rx_index < 66) begin
+                cpu_rx_valid = 1'b1;
+                if (fw_rx_index < 64)
+                    cpu_rx_data = {2'd0, hex_ascii(TEST_KEY[255 - fw_rx_index*4 -: 4])};
+                else if (fw_rx_index == 64)
+                    cpu_rx_data = 10'h00D;
+                else
+                    cpu_rx_data = 10'h00A;
             end
 
             if (rx_route == 2'd2 && !fw_data_given) begin
@@ -256,6 +270,20 @@ module tb_cpu_top;
                 fw_uart_delay = fw_uart_delay - 1;
             end
         end
+        else begin
+            cpu_rx_valid = 1'b0;
+            cpu_rx_data = 10'd0;
+        end
+
+    function [7:0] hex_ascii;
+        input [3:0] nibble;
+        begin
+            if (nibble < 4'd10)
+                hex_ascii = 8'h30 + nibble;
+            else
+                hex_ascii = 8'h41 + nibble - 4'd10;
+        end
+    endfunction
 
 
     task begin_test;
@@ -380,6 +408,8 @@ module tb_cpu_top;
             events_in = 3'd0;
             button_mode = 1'b0;
             cpu_tx_full = 1'b0;
+            cpu_rx_data = 10'd0;
+            cpu_rx_valid = 1'b0;
             key_ready = 1'b1;
             block_ready = 1'b1;
             result_data = 128'd0;
@@ -476,22 +506,21 @@ module tb_cpu_top;
             expected_text = {
                 "CPU work", 8'h0D, 8'h0A,
                 "tests passed", 8'h0D, 8'h0A,
+                "mode ENC", 8'h0D, 8'h0A,
                 "input key", 8'h0D, 8'h0A,
                 "key loaded", 8'h0D, 8'h0A,
                 "input data", 8'h0D, 8'h0A,
-                "data loaded", 8'h0D, 8'h0A,
-                "data ready", 8'h0D, 8'h0A,
-                "input key", 8'h0D, 8'h0A
+                "input data", 8'h0D, 8'h0A
             };
-            length = 95;
+            length = 81;
             expected_tx_count = length;
             for (index = 0; index < length; index = index + 1)
                 expected_tx[index] = expected_text[(length-1-index)*8 +: 8];
-            expected_key_count = 1;
+            expected_key_count = 2;
             expected_block_count = 2;
             fw_key_delay = 0;
             fw_result_delay = 0;
-            fw_user_key_delay = 0;
+            fw_rx_index = 0;
             fw_data_delay = 0;
             fw_uart_delay = 0;
             fw_user_key_given = 0;
@@ -500,13 +529,13 @@ module tb_cpu_top;
             @(negedge clk);
             cpu_en = 1;
             elapsed = 0;
-            while (!(tx_seen == length && rx_route == 2'd1 && tx_owner == 0) && elapsed < 20000) begin
+            while (!(tx_seen == length && rx_route == 2'd2 && tx_owner == 0) && elapsed < 50000) begin
                 sample_edge;
                 elapsed = elapsed + 1;
             end
-            check(tx_seen == length && rx_route == 2'd1 && tx_owner == 0,
+            check(tx_seen == length && rx_route == 2'd2 && tx_owner == 0,
                   "Preloaded firmware did not complete its work cycle");
-            check(key_seen == 1 && block_seen == 2 && result_seen == 2 &&
+            check(key_seen == 2 && fw_rx_index == 66 && block_seen == 2 && result_seen == 2 &&
                   control === 3'd1 && fault === 0, "Firmware selftest or ready state mismatch");
             @(negedge clk);
             cpu_en = 0;
@@ -539,9 +568,10 @@ module tb_cpu_top;
             else begin
                 expected_text = {"CPU work", 8'h0D, 8'h0A,
                                  "tests passed", 8'h0D, 8'h0A,
+                                 "mode ENC", 8'h0D, 8'h0A,
                                  "input key", 8'h0D, 8'h0A, 8'h0D, 8'h0A,
                                  "protocol error; reset device", 8'h0D, 8'h0A};
-                length = 67;
+                length = 77;
             end
             expected_tx_count = length;
             for (index = 0; index < length; index = index + 1)
@@ -550,7 +580,7 @@ module tb_cpu_top;
             expected_block_count = bad_result ? 1 : 2;
             fw_key_delay = 0;
             fw_result_delay = 0;
-            fw_user_key_delay = 0;
+            fw_rx_index = 0;
             fw_data_delay = 0;
             fw_uart_delay = 0;
             fw_user_key_given = 0;
@@ -589,7 +619,7 @@ module tb_cpu_top;
         fw_protocol_error = 0;
         fw_key_delay = 0;
         fw_result_delay = 0;
-        fw_user_key_delay = 0;
+        fw_rx_index = 0;
         fw_data_delay = 0;
         fw_uart_delay = 0;
         fw_user_key_given = 0;
@@ -615,6 +645,8 @@ module tb_cpu_top;
         errors_in = 9'd0;
         button_mode = 1'b0;
         cpu_tx_full = 1'b0;
+        cpu_rx_data = 10'd0;
+        cpu_rx_valid = 1'b0;
         key_ready = 1'b0;
         block_ready = 1'b0;
         result_data = 128'd0;
@@ -1017,6 +1049,7 @@ module tb_cpu_top;
         run_firmware_error(1'b0);
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: CPU_TOP; %0d scenarios; clock=100 MHz", PASSED);
         $finish;
     end

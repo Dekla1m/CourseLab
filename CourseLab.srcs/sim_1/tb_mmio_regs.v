@@ -16,9 +16,13 @@ module tb_mmio_regs;
     reg [2:0] events_in;
     wire fault;
     reg button_mode;
+    reg button_key;
     reg cpu_tx_full;
     wire [7:0] cpu_tx_data;
     wire cpu_tx_we;
+    reg [9:0] cpu_rx_data;
+    reg cpu_rx_valid;
+    wire cpu_rx_ready;
     reg key_ready;
     wire [255:0] key_data;
     wire key_valid;
@@ -37,14 +41,16 @@ module tb_mmio_regs;
     integer TESTS;
     integer PASSED;
     integer word_index;
+    integer rx_taken;
 
     mmio_regs dut (
         .clk(clk), .rst(rst),
         .mmio_addr_r(mmio_addr_r), .mmio_addr_w(mmio_addr_w),
         .mmio_data_w(mmio_data_w), .mmio_re(mmio_re), .mmio_we(mmio_we),
         .mmio_data_r(mmio_data_r), .status_in(status_in), .errors_in(errors_in),
-        .events_in(events_in), .fault(fault), .button_mode(button_mode),
+        .events_in(events_in), .fault(fault), .button_mode(button_mode), .button_key(button_key),
         .cpu_tx_full(cpu_tx_full), .cpu_tx_data(cpu_tx_data), .cpu_tx_we(cpu_tx_we),
+        .cpu_rx_data(cpu_rx_data), .cpu_rx_valid(cpu_rx_valid), .cpu_rx_ready(cpu_rx_ready),
         .key_ready(key_ready), .key_data(key_data), .key_valid(key_valid),
         .block_ready(block_ready), .block_data(block_data), .block_valid(block_valid),
         .result_data(result_data), .result_valid(result_valid), .result_ready(result_ready),
@@ -55,6 +61,11 @@ module tb_mmio_regs;
         clk = 1'b0;
         forever #5 clk = ~clk;
     end
+
+    // Считаем только фактически подтверждённые байты, включая соседние такты.
+    always @(posedge clk)
+        if (cpu_rx_valid && cpu_rx_ready)
+            rx_taken = rx_taken + 1;
 
     task begin_test;
         input [8*100-1:0] name;
@@ -127,6 +138,7 @@ module tb_mmio_regs;
     initial begin
         TESTS = 0;
         PASSED = 0;
+        rx_taken = 0;
         rst = 1'b1;
         mmio_addr_r = 16'd0;
         mmio_addr_w = 16'd0;
@@ -137,7 +149,10 @@ module tb_mmio_regs;
         errors_in = 9'd0;
         events_in = 3'd0;
         button_mode = 1'b1;
+        button_key = 1'b0;
         cpu_tx_full = 1'b0;
+        cpu_rx_data = 10'd0;
+        cpu_rx_valid = 1'b0;
         key_ready = 1'b1;
         block_ready = 1'b1;
         result_data = 128'd0;
@@ -207,7 +222,112 @@ module tb_mmio_regs;
         check(mmio_data_r === RESULT[127:112], "Read output changed without enable");
         pass_test;
 
-        // 4. Соседний адрес не становится псевдонимом окна результатов.
+        // 4. Пустое чтение безопасно; другой адрес не забирает ожидающий байт.
+        begin_test("CPU RX EMPTY AND UNRELATED ACCESS");
+        cpu_rx_data = 10'h3A5;
+        read_word(16'h8030, 16'd0);
+        check(rx_taken == 0 && cpu_rx_ready === 0 && fault === 0,
+              "Empty RX read consumed a byte or raised a fault");
+        @(negedge clk);
+        cpu_rx_valid = 1'b1;
+        read_word(16'h8000, 16'd5);
+        write_word(16'h8011, 16'd0);
+        check(rx_taken == 0 && cpu_rx_ready === 0,
+              "Unrelated access consumed the RX byte");
+        pass_test;
+
+        // 5. Байты и ошибки передаются целиком; каждый фронт чтения забирает один байт.
+        begin_test("CPU RX FLAGS AND BACK TO BACK READS");
+        @(negedge clk);
+        mmio_addr_r = 16'h8030;
+        mmio_re = 1'b1;
+        #0.2;
+        check(cpu_rx_ready === 1 && rx_taken == 0,
+              "RX read acknowledgement is missing or premature");
+        sample_edge;
+        check(mmio_data_r === 16'h83A5 && rx_taken == 1,
+              "RX byte, flags or first read count mismatch");
+        @(negedge clk);
+        cpu_rx_data = 10'd0;
+        sample_edge;
+        check(mmio_data_r === 16'h8000 && rx_taken == 2,
+              "Second RX byte or zero-byte validity was lost");
+        @(negedge clk);
+        mmio_re = 1'b0;
+        cpu_rx_data = 10'h055;
+        repeat (2) sample_edge;
+        check(cpu_rx_ready === 0 && rx_taken == 2 && mmio_data_r === 16'h8000,
+              "RX byte consumed or read output changed without enable");
+        @(negedge clk);
+        cpu_rx_valid = 1'b0;
+        read_word(16'h8030, 16'd0);
+        check(rx_taken == 2 && fault === 0, "Empty RX after valid bytes failed");
+        pass_test;
+
+        // 6. Сброс блокирует забор; запись в регистр только для чтения даёт ошибку доступа.
+        begin_test("CPU RX RESET AND READ ONLY ACCESS");
+        @(negedge clk);
+        rst = 1'b1;
+        cpu_rx_valid = 1'b1;
+        mmio_addr_r = 16'h8030;
+        mmio_re = 1'b1;
+        #0.2;
+        check(cpu_rx_ready === 0, "Reset did not block RX acknowledgement");
+        sample_edge;
+        check(mmio_data_r === 0 && rx_taken == 2,
+              "RX read was accepted during reset");
+        @(negedge clk);
+        rst = 1'b0;
+        mmio_re = 1'b0;
+        write_word(16'h8030, 16'hFFFF);
+        check(cpu_rx_ready === 0 && rx_taken == 2,
+              "Write to RX consumed the pending byte");
+        read_word(16'h8002, 16'h0080);
+        check(fault === 1, "Write to read-only RX did not raise an access fault");
+        @(negedge clk);
+        rst = 1'b1;
+        cpu_rx_valid = 1'b0;
+        sample_edge;
+        @(negedge clk);
+        rst = 1'b0;
+        check(fault === 0, "Reset did not clear the access fault");
+        pass_test;
+
+        // 7. Кнопка даёт сохраняемый запрос; чтение не сбрасывает, новое нажатие сильнее W1C.
+        begin_test("KEY REQUEST STICKY W1C AND SET PRIORITY");
+        read_word(16'h8005, 16'd0);
+        @(negedge clk);
+        button_key = 1'b1;
+        sample_edge;
+        @(negedge clk);
+        button_key = 1'b0;
+        repeat (3) sample_edge;
+        read_word(16'h8005, 16'd1);
+        read_word(16'h8005, 16'd1);
+        write_word(16'h8005, 16'd0);
+        read_word(16'h8005, 16'd1);
+        write_word(16'h8005, 16'd1);
+        read_word(16'h8005, 16'd0);
+        @(negedge clk);
+        mmio_addr_w = 16'h8005;
+        mmio_data_w = 16'd1;
+        mmio_we = 1'b1;
+        button_key = 1'b1;
+        sample_edge;
+        @(negedge clk);
+        mmio_we = 1'b0;
+        button_key = 1'b0;
+        read_word(16'h8005, 16'd1);
+        check(fault === 0, "Valid key-request access raised a fault");
+        @(negedge clk);
+        rst = 1'b1;
+        sample_edge;
+        @(negedge clk);
+        rst = 1'b0;
+        read_word(16'h8005, 16'd0);
+        pass_test;
+
+        // 8. Соседний адрес не становится псевдонимом окна результатов.
         begin_test("RESULT WINDOW BOUNDARY AND STICKY ACCESS ERROR");
         read_word(16'h8128, 16'd0);
         read_word(16'h8002, 16'h0080);
@@ -215,6 +335,7 @@ module tb_mmio_regs;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: mmio_regs; %0d scenarios", PASSED);
         $finish;
     end

@@ -12,3 +12,5 @@ set_property -dict {PACKAGE_PIN D4 IOSTANDARD LVCMOS33} [get_ports UART_TXD]
 # Кнопки
 set_property -dict {PACKAGE_PIN N17 IOSTANDARD LVCMOS33} [get_ports BTN_PROG]
 set_property -dict {PACKAGE_PIN M18 IOSTANDARD LVCMOS33} [get_ports BTN_MODE]
+# Левая кнопка платы: запрос нового ключа через CPU.
+set_property -dict {PACKAGE_PIN P17 IOSTANDARD LVCMOS33} [get_ports BTN_KEY]

@@ -16,7 +16,8 @@ module system_TOP #(
     input UART_RXD,
     output UART_TXD,
     input BTN_PROG,
-    input BTN_MODE
+    input BTN_MODE,
+    input BTN_KEY
 );
 
     wire clk_sys;
@@ -35,6 +36,7 @@ module system_TOP #(
     wire button_ce;
     wire prog_button;
     wire mode_button;
+    wire key_button;
     reg requested_mode;
 
     wire [9:0] uart_rx_data;
@@ -46,14 +48,15 @@ module system_TOP #(
     wire rx_full;
 
     wire prog_rx_valid;
-    wire key_rx_valid;
+    wire cpu_rx_valid;
     wire data_rx_valid;
     wire prog_rx_ready;
-    wire key_rx_ready;
+    wire cpu_rx_ready;
     wire data_rx_ready;
     wire prog_en;
-    wire key_en;
+    wire cpu_rx_en;
     wire data_en;
+    wire data_active;
     wire program_loaded;
     wire program_mode;
     wire cpu_en;
@@ -91,12 +94,6 @@ module system_TOP #(
     wire [127:0] cpu_result;
     wire cpu_result_valid;
     wire cpu_result_ready;
-
-    wire [255:0] key;
-    wire key_valid;
-    wire key_noerr;
-    wire key_accept;
-    wire key_adapter_ready;
 
     wire [127:0] enc_packet;
     wire enc_packet_valid;
@@ -177,6 +174,10 @@ module system_TOP #(
         .CLK(clk_sys), .CE(button_ce), .BTN_IN(BTN_MODE), .RST(rst_hw),
         .BTN_OUT(), .BTN_CEO(mode_button)
     );
+    KM_FILTER_DREB #(.CNTR_WIDTH(BUTTON_FILTER_WIDTH)) KEY_BUTTON (
+        .CLK(clk_sys), .CE(button_ce), .BTN_IN(BTN_KEY), .RST(rst_work),
+        .BTN_OUT(), .BTN_CEO(key_button)
+    );
     always @(posedge clk_sys)
         if (rst_work) requested_mode <= 1'b0;
         else if (mode_button) requested_mode <= !requested_mode;
@@ -195,11 +196,11 @@ module system_TOP #(
     router_btw_prog_cpu #(.PROGRAM_PRELOADED(PROGRAM_PRELOADED)) ROUTER (
         .clk(clk_sys), .rst(rst_hw), .btn_pulse(prog_button), .finish(program_finish),
         .work_enable(control[0]), .rx_route(rx_route), .fault(fault),
-        .key_done(key_valid && key_accept), .data_done(packet_valid && packet_last && packet_accept),
+        .data_done(packet_valid && packet_last && packet_accept), .data_active(data_active),
         .rx_valid(rx_valid), .rx_ready(rx_ready), .prog_rx_ready(prog_rx_ready),
-        .key_rx_ready(key_rx_ready), .data_rx_ready(data_rx_ready),
-        .prog_rx_valid(prog_rx_valid), .key_rx_valid(key_rx_valid), .data_rx_valid(data_rx_valid),
-        .prog_en(prog_en), .key_en(key_en), .data_en(data_en), .program_loaded(program_loaded),
+        .cpu_rx_ready(cpu_rx_ready), .data_rx_ready(data_rx_ready),
+        .prog_rx_valid(prog_rx_valid), .cpu_rx_valid(cpu_rx_valid), .data_rx_valid(data_rx_valid),
+        .prog_en(prog_en), .cpu_rx_en(cpu_rx_en), .data_en(data_en), .program_loaded(program_loaded),
         .TX_VALID(prog_tx_valid), .TX_DATA(prog_tx_data), .TX_READY(prog_tx_ready),
         .mode(program_mode), .tx_select(prog_tx_select)
     );
@@ -211,9 +212,10 @@ module system_TOP #(
     );
 
     assign cpu_en = program_loaded && !program_mode;
-    assign status = {work_pending, cpu_tx_active, mode_dec, 4'd0, keys_ready, adapter_busy};
+    // Бит 8 учитывает и неполный входной пакет, и ожидание завершения его вывода.
+    assign status = {data_active || work_pending, cpu_tx_active, mode_dec, 4'd0, keys_ready, adapter_busy};
     assign errors = {3'd0, adapter_overflow, (packet_valid && !packet_noerr),
-                     (key_valid && !key_noerr), (uart_rx_valid && rx_full),
+                     1'b0, (uart_rx_valid && rx_full),
                      (uart_rx_valid && uart_rx_data[9]), (uart_rx_valid && uart_rx_data[8])};
     assign events = {uart_done, data_accepted, key_applied};
 
@@ -221,19 +223,15 @@ module system_TOP #(
         .clk(clk_sys), .rst(rst_work), .cpu_en(cpu_en), .prog_pc(prog_pc),
         .prog_data(prog_data), .prog_cmd_ready(prog_write),
         .status_in(status), .errors_in(errors), .events_in(events), .fault(fault),
-        .button_mode(requested_mode), .cpu_tx_full(cpu_tx_full),
+        .button_mode(requested_mode), .button_key(key_button), .cpu_tx_full(cpu_tx_full),
         .cpu_tx_data(cpu_tx_data), .cpu_tx_we(cpu_tx_write),
+        .cpu_rx_data(rx_data), .cpu_rx_valid(cpu_rx_valid), .cpu_rx_ready(cpu_rx_ready),
         .key_ready(cpu_key_ready), .key_data(cpu_key), .key_valid(cpu_key_valid),
         .block_ready(cpu_block_ready), .block_data(cpu_block), .block_valid(cpu_block_valid),
         .result_data(cpu_result), .result_valid(cpu_result_valid), .result_ready(cpu_result_ready),
         .control(control), .rx_route(rx_route), .tx_owner(tx_owner)
     );
 
-    Key_input_order KEY_INPUT (
-        .clk(clk_sys), .rst(rst_work), .mode(1'b0), .TX_DATA(rx_data),
-        .TX_VALID(key_rx_valid), .TX_READY(key_rx_ready), .key_ready_receiver(key_accept),
-        .key(key), .key_valid(key_valid), .key_noerr(key_noerr)
-    );
     Data_input_order ENC_INPUT (
         .clk(clk_sys), .rst(rst_work), .TX_DATA(rx_data),
         .TX_VALID(data_rx_valid && !mode_dec), .TX_READY(enc_rx_ready),
@@ -253,7 +251,6 @@ module system_TOP #(
     assign packet_noerr = mode_dec ? dec_packet_noerr : enc_packet_noerr;
     assign packet_last = mode_dec ? dec_packet_last : enc_packet_last;
     // Ошибочный кандидат освобождает формирователь, но не попадает в ускоритель.
-    assign key_accept = !key_noerr || key_adapter_ready;
     assign packet_accept = !packet_noerr || block_adapter_ready;
 
     accelerator_adapter #(.RESULT_DEPTH(RESULT_DEPTH)) ACCELERATOR (
@@ -262,7 +259,7 @@ module system_TOP #(
         .cpu_key(cpu_key), .cpu_key_valid(cpu_key_valid), .cpu_key_ready(cpu_key_ready),
         .cpu_block(cpu_block), .cpu_block_valid(cpu_block_valid), .cpu_block_ready(cpu_block_ready),
         .cpu_result(cpu_result), .cpu_result_valid(cpu_result_valid), .cpu_result_ready(cpu_result_ready),
-        .work_key(key), .work_key_valid(key_valid && key_noerr), .work_key_ready(key_adapter_ready),
+        .work_key(256'd0), .work_key_valid(1'b0), .work_key_ready(),
         .work_block(packet), .work_block_valid(packet_valid && packet_noerr),
         .work_block_last(packet_last), .work_block_ready(block_adapter_ready),
         .work_result(result), .work_result_valid(result_valid), .work_result_last(result_last),

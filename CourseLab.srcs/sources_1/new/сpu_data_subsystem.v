@@ -18,11 +18,17 @@ module cpu_data_subsystem(
     input [2:0] events_in,
     output fault,
     input button_mode,
+    input button_key,
 
     // Интерфейс записи в FIFO сообщений CPU
     input cpu_tx_full,
     output [7:0] cpu_tx_data,
     output cpu_tx_we,
+
+    // Байт из RX FIFO, выбранный роутером для CPU.
+    input [9:0] cpu_rx_data,
+    input cpu_rx_valid,
+    output cpu_rx_ready,
 
     // Передача ключа адаптеру ускорителя
     input key_ready,
@@ -134,10 +140,15 @@ module cpu_data_subsystem(
         .events_in(events_in),
         .fault(fault),
         .button_mode(button_mode),
+        .button_key(button_key),
 
         .cpu_tx_full(cpu_tx_full),
         .cpu_tx_data(cpu_tx_data),
         .cpu_tx_we(cpu_tx_we),
+
+        .cpu_rx_data(cpu_rx_data),
+        .cpu_rx_valid(cpu_rx_valid),
+        .cpu_rx_ready(cpu_rx_ready),
 
         .key_ready(key_ready),
         .key_data(key_data),

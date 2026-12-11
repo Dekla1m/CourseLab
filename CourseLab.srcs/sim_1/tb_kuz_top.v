@@ -514,6 +514,7 @@ module tb_kuz_top;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: kuz_TOP; %0d scenarios; %0d blocks; ENC=%0d DEC=%0d",
                  PASSED, completed_blocks, ENC_LATENCY, DEC_LATENCY);
         $finish;

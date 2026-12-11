@@ -222,6 +222,7 @@ module tb_fifo_timing #(
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: FIFO timing contract; width=%0d depth=%0d", WIDTH, DEPTH);
         $finish;
     end

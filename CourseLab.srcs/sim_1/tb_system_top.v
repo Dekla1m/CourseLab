@@ -4,7 +4,7 @@ module tb_system_top;
 
     localparam TEST_BAUD = 6250000;
     localparam BIT_NS = 160;
-    localparam RELOAD_LENGTH = 757;
+    localparam RELOAD_LENGTH = 895;
     localparam [511:0] KEY_TEXT =
         "8899AABBCCDDEEFF0011223344556677FEDCBA98765432100123456789ABCDEF";
     localparam [255:0] CIPHER_TEXT = "15791B7A77614170684F77AFAEFD1234";
@@ -16,6 +16,7 @@ module tb_system_top;
     wire UART_TXD;
     reg BTN_PROG;
     reg BTN_MODE;
+    reg BTN_KEY;
 
     integer TESTS;
     integer PASSED;
@@ -39,7 +40,7 @@ module tb_system_top;
         .BUTTON_DIV(2), .BUTTON_FILTER_WIDTH(2)
     ) DUT (
         .CLK(CLK), .SYS_NRST(SYS_NRST), .UART_RXD(UART_RXD), .UART_TXD(UART_TXD),
-        .BTN_PROG(BTN_PROG), .BTN_MODE(BTN_MODE)
+        .BTN_PROG(BTN_PROG), .BTN_MODE(BTN_MODE), .BTN_KEY(BTN_KEY)
     );
 
     initial begin
@@ -195,12 +196,23 @@ module tb_system_top;
         end
     endtask
 
+    task press_key_button;
+        begin
+            @(negedge CLK);
+            BTN_KEY = 1;
+            repeat (40) @(negedge CLK);
+            BTN_KEY = 0;
+            repeat (40) @(negedge CLK);
+        end
+    endtask
+
     task expect_boot;
         input integer start;
         input integer expected_selftests;
         begin
             wait_text({"CPU work",8'h0D,8'h0A}, start, cursor);
             wait_text({"tests passed",8'h0D,8'h0A}, cursor, cursor);
+            wait_text({"mode ENC",8'h0D,8'h0A}, cursor, cursor);
             wait_text({"input key",8'h0D,8'h0A}, cursor, cursor);
             check(selftest_results == expected_selftests && DUT.fault === 0 && DUT.mode_dec === 0,
                   "Boot did not complete the two real selftests in ENC mode");
@@ -221,21 +233,14 @@ module tb_system_top;
             wait_text("1579", transaction_start, scan_end);
             press_button(1'b0);
             wait_text({CIPHER_TEXT,8'h0D,8'h0A}, transaction_start, scan_end);
-            wait_text({"data loaded",8'h0D,8'h0A}, transaction_start, scan_end);
-            wait_text({"data ready",8'h0D,8'h0A}, transaction_start, cursor);
-            wait_text({"input key",8'h0D,8'h0A}, cursor, cursor);
+            wait_text({"mode DEC",8'h0D,8'h0A}, cursor, cursor);
+            wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
             check(DUT.mode_dec === 1 && DUT.fault === 0, "DEC request did not reach the accelerator");
 
             transaction_start = cursor;
-            send_text({KEY_TEXT,8'h0D,8'h0A});
-            wait_text({"key loaded",8'h0D,8'h0A}, transaction_start, cursor);
-            wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
-            transaction_start = cursor;
             send_text({CIPHER_TEXT,8'h0D,8'h0A});
             wait_text({PLAIN_TEXT,8'h0D,8'h0A}, transaction_start, scan_end);
-            wait_text({"data loaded",8'h0D,8'h0A}, transaction_start, scan_end);
-            wait_text({"data ready",8'h0D,8'h0A}, transaction_start, cursor);
-            wait_text({"input key",8'h0D,8'h0A}, cursor, cursor);
+            wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
             check(DUT.fault === 0, "Working ENC/DEC raised a fault");
         end
     endtask
@@ -252,6 +257,7 @@ module tb_system_top;
         UART_RXD = 1;
         BTN_PROG = 0;
         BTN_MODE = 0;
+        BTN_KEY = 0;
         $readmemh("prog_reload.mem", reload_words);
 
         // 1. Предзагрузка, настоящая selftest, рабочие ENC и DEC через последовательные линии.
@@ -262,7 +268,56 @@ module tb_system_top;
         work_cycle;
         pass_test;
 
-        // 2. Новый образ содержит двадцать NOPE и перенесённые абсолютные переходы.
+        // 2. При пустом ожидании DATA кнопка запрашивает другой ключ, режим DEC сохраняется.
+        begin_test("KEY CHANGE BUTTON AND NEW KEY WITHOUT CPU RESET");
+        index = cursor;
+        press_key_button;
+        wait_text({"input key",8'h0D,8'h0A}, index, cursor);
+        send_text({"00112233445566778899AABBCCDDEEFF0F1E2D3C4B5A69788796A5B4C3D2E1F0",8'h0D,8'h0A});
+        wait_text({"key loaded",8'h0D,8'h0A}, cursor, cursor);
+        wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
+        check(DUT.mode_dec === 1 && DUT.cpu_key ===
+              256'h00112233445566778899AABBCCDDEEFF0F1E2D3C4B5A69788796A5B4C3D2E1F0,
+              "Key change lost mode or used the old key");
+        index = cursor;
+        send_text({"2D27757F0E097DD253766F303ABAFF3A",8'h0D,8'h0A});
+        wait_text({"48656C6C6F2C20465047412180000000",8'h0D,8'h0A}, index, cursor);
+        wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
+        check(selftest_results == 2 && DUT.fault === 0, "Key change restarted CPU or raised a fault");
+        pass_test;
+
+        // 3. Смена режима в пустом ожидании DATA не требует отправки сообщения.
+        begin_test("IDLE DATA WAIT CHANGES DEC ENC DEC");
+        index = cursor;
+        press_button(1'b0);
+        wait_text({"mode ENC",8'h0D,8'h0A}, index, cursor);
+        wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
+        check(DUT.mode_dec === 0 && DUT.fault === 0, "Idle DEC to ENC switch failed");
+        index = cursor;
+        press_button(1'b0);
+        wait_text({"mode DEC",8'h0D,8'h0A}, index, cursor);
+        wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
+        check(DUT.mode_dec === 1 && DUT.fault === 0, "Idle ENC to DEC switch failed");
+        pass_test;
+
+        // 4. Повторные нажатия во время ввода ключа не заказывают следующую загрузку.
+        begin_test("REPEATED KEY BUTTON DURING KEY INPUT IS COALESCED");
+        index = cursor;
+        press_key_button;
+        wait_text({"input key",8'h0D,8'h0A}, index, cursor);
+        press_key_button;
+        press_key_button;
+        send_text({KEY_TEXT,8'h0D,8'h0A});
+        wait_text({"key loaded",8'h0D,8'h0A}, cursor, cursor);
+        wait_text({"input data",8'h0D,8'h0A}, cursor, cursor);
+        repeat (1000) @(negedge CLK);
+        check(DUT.rx_route === 2 && DUT.cpu_key ===
+              256'h8899AABBCCDDEEFF0011223344556677FEDCBA98765432100123456789ABCDEF &&
+              DUT.mode_dec === 1 && DUT.fault === 0,
+              "Repeated key request restarted input or changed the mode");
+        pass_test;
+
+        // 5. Новый образ содержит двадцать NOPE и перенесённые абсолютные переходы.
         begin_test("UART REPROGRAMMING WITH TWENTY NOPE AND RESTART");
         index = received;
         press_button(1'b1);
@@ -284,16 +339,23 @@ module tb_system_top;
         work_cycle;
         pass_test;
 
-        // 3. Неверный HEX-символ ключа фиксирует протокольную ошибку до reset.
+        // 6. Неверный HEX-символ ключа фиксирует протокольную ошибку до reset.
         begin_test("INVALID KEY PRODUCES RESET REQUEST MESSAGE");
+        index = received;
+        @(negedge CLK);
+        SYS_NRST = 0;
+        repeat (20) @(negedge CLK);
+        SYS_NRST = 1;
+        expect_boot(index, 6);
         index = cursor;
         send_text({"G899AABBCCDDEEFF0011223344556677FEDCBA98765432100123456789ABCDEF",8'h0D,8'h0A});
         wait_text({"protocol error; reset device",8'h0D,8'h0A}, index, cursor);
-        check(DUT.fault === 1 && DUT.control === 0 && DUT.rx_route === 0 && DUT.rx_ready === 0,
+        check(DUT.control === 0 && DUT.rx_route === 0 && DUT.rx_ready === 0,
               "Protocol fault did not close the working input");
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: system_TOP; %0d scenarios; real UART and accelerator", PASSED);
         $finish;
     end

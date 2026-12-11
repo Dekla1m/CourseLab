@@ -46,7 +46,9 @@ module accelerator_adapter #(
     localparam CONFIG = 2'd0;
     localparam KEY = 2'd1;
     localparam BLOCK = 2'd2;
-    localparam CREDIT_W = $clog2(RESULT_DEPTH + 1);
+    // Минимум 64 результата. Все резервы и возвратные токены используют ту же ёмкость.
+    localparam RESULT_CAPACITY = (RESULT_DEPTH < 64) ? 64 : RESULT_DEPTH;
+    localparam CREDIT_W = $clog2(RESULT_CAPACITY + 1);
 
     wire fifo_reset;
     reg config_sent;
@@ -214,9 +216,9 @@ module accelerator_adapter #(
     
     assign kind         = command[259:258];
     assign mode_request = !rst_core && command_valid && (kind == CONFIG) &&
-                          !core_busy && (actual_mode != command[257]) &&
+                          !core_busy && !key_pending && (actual_mode != command[257]) &&
                           !switch_pending;
-    assign config_take  = !rst_core && command_valid && (kind == CONFIG) && !core_busy &&
+    assign config_take  = !rst_core && command_valid && (kind == CONFIG) && !core_busy && !key_pending &&
                           (actual_mode == command[257]) && !switch_pending;
     assign can_issue    = !rst_core && !fault_sync[1] && (credits != 0) && !returned_full;
     // Одна голова очереди задаёт либо KEY, либо BLOCK. При KEY valid данных
@@ -280,7 +282,7 @@ module accelerator_adapter #(
         core_result
     };
 
-    FIFO #(.WORD_SIZE(131), .FIFO_DEPTH(RESULT_DEPTH)) RESULTS (
+    FIFO #(.WORD_SIZE(131), .FIFO_DEPTH(RESULT_CAPACITY)) RESULTS (
         .reset(fifo_reset), .clk_in_write(clk_core), .data_in(return_data),
         .write_enable(return_write), .full(returned_full), .clk_in_read(clk_sys),
         .read_ready(returned_take), .data_out(returned), .read_valid(returned_valid), .empty()
@@ -288,7 +290,7 @@ module accelerator_adapter #(
 
     // Каждый запуск заранее занимает одно место результата. Потребление возвращает
     // токен через отдельную FIFO, поэтому задержка CDC не завышает свободную ёмкость.
-    FIFO #(.WORD_SIZE(1), .FIFO_DEPTH(RESULT_DEPTH)) CREDITS (
+    FIFO #(.WORD_SIZE(1), .FIFO_DEPTH(RESULT_CAPACITY)) CREDITS (
         .reset(fifo_reset), .clk_in_write(clk_sys), .data_in(1'b1),
         .write_enable(returned_take), .full(credit_full), .clk_in_read(clk_core),
         .read_ready(!rst_core), .data_out(credit_data), .read_valid(credit_valid), .empty()
@@ -296,7 +298,7 @@ module accelerator_adapter #(
 
     always @(posedge clk_core)
         if (rst_core) begin
-            credits <= RESULT_DEPTH;
+            credits <= RESULT_CAPACITY;
             core_overflow <= 1'b0;
         end
         else begin

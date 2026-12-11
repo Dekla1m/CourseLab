@@ -221,6 +221,7 @@ module tb_kuz_key_loader;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: kuz_key_loader; %0d scenarios; %0d transfers", PASSED, transfers);
         $finish;
     end

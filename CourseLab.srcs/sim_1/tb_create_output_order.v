@@ -172,6 +172,7 @@ module tb_create_output_order;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: Create_output_order; %0d scenarios", PASSED);
         $finish;
     end

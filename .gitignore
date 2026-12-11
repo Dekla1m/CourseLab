@@ -47,3 +47,6 @@
 **/*.tmp
 **/*.bak
 **/*~
+
+# Постоянный скрипт floorplanning.
+!/CourseLab.srcs/constr_1/pblocks.tcl

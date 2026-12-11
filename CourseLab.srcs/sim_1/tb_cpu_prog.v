@@ -235,6 +235,7 @@ module tb_cpu_prog;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: CPU_prog; %0d scenarios; reset pulse=1 clock", PASSED);
         $finish;
     end

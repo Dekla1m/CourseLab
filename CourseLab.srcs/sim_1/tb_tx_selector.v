@@ -231,6 +231,7 @@ module tb_tx_selector;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: TX_selector; %0d scenarios", PASSED);
         $finish;
     end

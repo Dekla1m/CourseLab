@@ -168,6 +168,7 @@ module tb_uart_message_done;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: uart_message_done; %0d scenarios", PASSED);
         $finish;
     end

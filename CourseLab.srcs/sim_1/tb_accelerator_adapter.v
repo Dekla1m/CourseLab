@@ -304,6 +304,7 @@ module tb_accelerator_adapter;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: accelerator_adapter; %0d scenarios", PASSED);
         $finish;
     end

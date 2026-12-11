@@ -292,8 +292,9 @@ module tb_matrix_round;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         if (PASSED == TESTS)
-            $display("ALL PASS: F and LSX; %0d scenarios", TESTS);
+        $display("ALL PASS: F and LSX; %0d scenarios", TESTS);
         else
             $display("FAIL: F and LSX summary");
         $finish;

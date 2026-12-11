@@ -12,19 +12,19 @@ module router_btw_prog_cpu #(
     input work_enable,
     input [1:0] rx_route,
     input fault,
-    input key_done,
     input data_done,
+    output data_active,
 
     input rx_valid,
     output rx_ready,
     input prog_rx_ready,
-    input key_rx_ready,
+    input cpu_rx_ready,
     input data_rx_ready,
     output prog_rx_valid,
-    output key_rx_valid,
+    output cpu_rx_valid,
     output data_rx_valid,
     output reg prog_en,
-    output reg key_en,
+    output reg cpu_rx_en,
     output reg data_en,
     output reg program_loaded,
 
@@ -48,7 +48,7 @@ module router_btw_prog_cpu #(
     localparam [2:0] PROG_RESET = 3'd7;
 
     localparam [1:0] RX_NONE = 2'd0;
-    localparam [1:0] RX_KEY = 2'd1;
+    localparam [1:0] RX_CPU = 2'd1;
     localparam [1:0] RX_DATA = 2'd2;
 
     reg [2:0] state;
@@ -98,15 +98,18 @@ module router_btw_prog_cpu #(
     // Данные RX FIFO подключаются к трём получателям снаружи модуля.
     // prog_en запускает сброс заранее; байты открываются только после уведомления.
     assign prog_rx_valid = rx_valid && prog_en && (state == WAIT_FINISH);
-    assign key_rx_valid = rx_valid && key_en;
+    assign cpu_rx_valid = rx_valid && cpu_rx_en;
     assign data_rx_valid = rx_valid && data_en;
+
+    // Состояние уже хранит признак первого принятого байта DATA.
+    assign data_active = !rst && (rx_owner == RX_DATA);
 
     assign rx_ready =
         ((state == WAIT_FINISH) && prog_en && prog_rx_ready) ||
-        (key_en && key_rx_ready) ||
+        (cpu_rx_en && cpu_rx_ready) ||
         (data_en && data_rx_ready);
 
-    // Маршрут сохраняется от первого байта до подтверждения результата формирователя.
+    // DATA удерживает маршрут до конца сообщения. Маршрут CPU закрывает сама программа.
     always @(posedge clk)
         if (rst)
             rx_owner <= RX_NONE;
@@ -115,14 +118,9 @@ module router_btw_prog_cpu #(
         else
             case (rx_owner)
                 RX_NONE: begin
-                    if (rx_valid && rx_ready) begin
-                        if (key_en)
-                            rx_owner <= RX_KEY;
-                        else if (data_en)
-                            rx_owner <= RX_DATA;
-                    end
+                    if (rx_valid && rx_ready && data_en)
+                        rx_owner <= RX_DATA;
                 end
-                RX_KEY: if (key_done) rx_owner <= RX_NONE;
                 RX_DATA: if (data_done) rx_owner <= RX_NONE;
                 default: rx_owner <= RX_NONE;
             endcase
@@ -141,8 +139,7 @@ module router_btw_prog_cpu #(
     always @(posedge clk)
         if (rst || (state != CPU_RUN) || fault || btn_pulse)
             route_wait <= 1'b0;
-        else if (((rx_owner == RX_KEY) && key_done) ||
-                 ((rx_owner == RX_DATA) && data_done))
+        else if ((rx_owner == RX_DATA) && data_done)
             route_wait <= 1'b1;
         else if (rx_route == RX_NONE)
             route_wait <= 1'b0;
@@ -226,22 +223,20 @@ module router_btw_prog_cpu #(
         TX_VALID = 1'b0;
         TX_DATA = 8'd0;
         prog_en = 1'b0;
-        key_en = 1'b0;
+        cpu_rx_en = 1'b0;
         data_en = 1'b0;
 
         if (!rst)
             case (state)
                 CPU_RUN: begin
                     if (program_loaded && !fault && !btn_pulse) begin
-                        if (rx_owner == RX_KEY)
-                            key_en = 1'b1;
-                        else if (rx_owner == RX_DATA)
+                        if (rx_owner == RX_DATA)
                             data_en = 1'b1;
-                        else if (work_enable && work_closed_seen &&
-                                 !route_wait) begin
-                            if (rx_route == RX_KEY)
-                                key_en = 1'b1;
-                            else if (rx_route == RX_DATA)
+                        else if (work_closed_seen && !route_wait) begin
+                            // CPU принимает ключ и при отключённой обработке данных.
+                            if (rx_route == RX_CPU)
+                                cpu_rx_en = 1'b1;
+                            else if (work_enable && (rx_route == RX_DATA))
                                 data_en = 1'b1;
                         end
                     end

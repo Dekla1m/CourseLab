@@ -284,6 +284,7 @@ module tb_decrypt_top;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: Decrypt_TOP; %0d scenarios; %0d blocks; latency=%0d",
                  PASSED, completed_blocks, LATENCY);
         $finish;

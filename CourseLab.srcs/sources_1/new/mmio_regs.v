@@ -18,11 +18,17 @@ module mmio_regs(
     input [2:0] events_in,
     output fault,
     input button_mode,
+    input button_key,
 
     // Интерфейс записи в FIFO сообщений CPU
     input cpu_tx_full,
     output [7:0] cpu_tx_data,
     output cpu_tx_we,
+
+    // Байт из существующего RX FIFO; чтение CPU подтверждает его забор.
+    input [9:0] cpu_rx_data,
+    input cpu_rx_valid,
+    output cpu_rx_ready,
 
     // Передача ключа адаптеру ускорителя
     input key_ready,
@@ -50,10 +56,12 @@ module mmio_regs(
     localparam [15:0] ADDR_ERRORS   = 16'h8002;
     localparam [15:0] ADDR_BUTTON   = 16'h8003;
     localparam [15:0] ADDR_EVENTS   = 16'h8004;
+    localparam [15:0] ADDR_KEY_REQUEST = 16'h8005;
 
     localparam [15:0] ADDR_RX_ROUTE = 16'h8010;
     localparam [15:0] ADDR_TX_OWNER = 16'h8011;
     localparam [15:0] ADDR_CPU_TX   = 16'h8020;
+    localparam [15:0] ADDR_CPU_RX   = 16'h8030;
     localparam [15:0] ADDR_COMMAND  = 16'h8040;
 
     localparam [15:0] ADDR_KEY_FIRST    = 16'h8100;
@@ -76,6 +84,8 @@ module mmio_regs(
 
     reg [8:0] error_reg;
     reg [2:0] events_reg;
+    reg key_request;
+    wire key_request_clear;
 
     wire [2:0] events_clear;
 
@@ -132,12 +142,15 @@ module mmio_regs(
         (mmio_addr_r == ADDR_ERRORS)   ||
         (mmio_addr_r == ADDR_BUTTON)   ||
         (mmio_addr_r == ADDR_EVENTS)   ||
+        (mmio_addr_r == ADDR_KEY_REQUEST) ||
         (mmio_addr_r == ADDR_RX_ROUTE) ||
         (mmio_addr_r == ADDR_TX_OWNER) ||
+        (mmio_addr_r == ADDR_CPU_RX)   ||
         select_result_r;
 
     assign write_allowed =
         (mmio_addr_w == ADDR_EVENTS)   ||
+        (mmio_addr_w == ADDR_KEY_REQUEST) ||
         (mmio_addr_w == ADDR_CONTROL)  ||
         (mmio_addr_w == ADDR_RX_ROUTE) ||
         (mmio_addr_w == ADDR_TX_OWNER) ||
@@ -197,6 +210,11 @@ module mmio_regs(
 
     assign cpu_tx_overflow =
         cpu_tx_request && cpu_tx_full;
+
+
+    // Данные читаются и забираются на одном фронте. Пустое чтение не забирает байт.
+    assign cpu_rx_ready =
+        !rst && mmio_re && (mmio_addr_r == ADDR_CPU_RX) && cpu_rx_valid;
 
 
     // Буферы ключа и блока
@@ -296,6 +314,16 @@ module mmio_regs(
         (mmio_we && (mmio_addr_w == ADDR_EVENTS)) ?
         mmio_data_w[2:0] : 3'd0;
 
+    // Запрос удерживается до записи 1 в бит 0. Совпавшее новое нажатие не теряется.
+    assign key_request_clear = mmio_we &&
+        (mmio_addr_w == ADDR_KEY_REQUEST) && mmio_data_w[0];
+
+    always @(posedge clk)
+        if (rst)
+            key_request <= 1'b0;
+        else
+            key_request <= (key_request && !key_request_clear) || button_key;
+
     assign fault = |error_reg;
 
     always @(posedge clk)
@@ -333,6 +361,9 @@ module mmio_regs(
                 ADDR_EVENTS:
                     mmio_data_r <= {13'd0, events_reg};
 
+                ADDR_KEY_REQUEST:
+                    mmio_data_r <= {15'd0, key_request};
+
                 ADDR_BUTTON:
                     mmio_data_r <= {15'd0, button_mode};
 
@@ -341,6 +372,10 @@ module mmio_regs(
 
                 ADDR_TX_OWNER:
                     mmio_data_r <= {15'd0, tx_owner};
+
+                // [15] - байт есть; [9:8] - ошибки UART; [7:0] - сам байт.
+                ADDR_CPU_RX:
+                    mmio_data_r <= cpu_rx_valid ? {1'b1, 5'd0, cpu_rx_data} : 16'd0;
 
                 // Постоянные срезы входят в общий параллельный выбор регистра.
                 // Дополнительного такта чтения и динамического сдвига здесь нет.

@@ -11,18 +11,18 @@ module tb_router_btw_prog_cpu;
     reg work_enable;
     reg [1:0] rx_route;
     reg fault;
-    reg key_done;
     reg data_done;
+    wire data_active;
     reg rx_valid;
     wire rx_ready;
     reg prog_rx_ready;
-    reg key_rx_ready;
+    reg cpu_rx_ready;
     reg data_rx_ready;
     wire prog_rx_valid;
-    wire key_rx_valid;
+    wire cpu_rx_valid;
     wire data_rx_valid;
     wire prog_en;
-    wire key_en;
+    wire cpu_rx_en;
     wire data_en;
     wire program_loaded;
     wire TX_VALID;
@@ -39,11 +39,11 @@ module tb_router_btw_prog_cpu;
     ) DUT (
         .clk(clk), .rst(rst), .btn_pulse(btn_pulse), .finish(finish),
         .work_enable(work_enable), .rx_route(rx_route), .fault(fault),
-        .key_done(key_done), .data_done(data_done),
+        .data_done(data_done), .data_active(data_active),
         .rx_valid(rx_valid), .rx_ready(rx_ready),
-        .prog_rx_ready(prog_rx_ready), .key_rx_ready(key_rx_ready), .data_rx_ready(data_rx_ready),
-        .prog_rx_valid(prog_rx_valid), .key_rx_valid(key_rx_valid), .data_rx_valid(data_rx_valid),
-        .prog_en(prog_en), .key_en(key_en), .data_en(data_en), .program_loaded(program_loaded),
+        .prog_rx_ready(prog_rx_ready), .cpu_rx_ready(cpu_rx_ready), .data_rx_ready(data_rx_ready),
+        .prog_rx_valid(prog_rx_valid), .cpu_rx_valid(cpu_rx_valid), .data_rx_valid(data_rx_valid),
+        .prog_en(prog_en), .cpu_rx_en(cpu_rx_en), .data_en(data_en), .program_loaded(program_loaded),
         .TX_VALID(TX_VALID), .TX_DATA(TX_DATA), .TX_READY(TX_READY), .mode(mode), .tx_select(tx_select)
     );
 
@@ -55,7 +55,7 @@ module tb_router_btw_prog_cpu;
     // В каждый момент допускается только один получатель RX.
     always @(posedge clk)
         if (!rst)
-            check(!((prog_en && key_en) || (prog_en && data_en) || (key_en && data_en)),
+            check(!((prog_en && cpu_rx_en) || (prog_en && data_en) || (cpu_rx_en && data_en)),
                   "Two RX receivers enabled together");
 
     task begin_test;
@@ -100,11 +100,10 @@ module tb_router_btw_prog_cpu;
             work_enable = 0;
             rx_route = 0;
             fault = 0;
-            key_done = 0;
             data_done = 0;
             rx_valid = 0;
             prog_rx_ready = 1;
-            key_rx_ready = 1;
+            cpu_rx_ready = 1;
             data_rx_ready = 1;
             TX_READY = 0;
             repeat (3) sample_edge;
@@ -133,7 +132,7 @@ module tb_router_btw_prog_cpu;
         begin
             check(mode === 1 && program_loaded === 0 && prog_en === 1 &&
                   TX_VALID === 0 && tx_select === 0 && rx_ready === 0 &&
-                  prog_rx_valid === 0 && key_en === 0 && data_en === 0,
+                  prog_rx_valid === 0 && cpu_rx_en === 0 && data_en === 0,
                   "Forced entry did not start the programmer with closed RX");
             sample_edge;
             check(mode === 1 && prog_en === 1 && program_loaded === 0 &&
@@ -166,7 +165,7 @@ module tb_router_btw_prog_cpu;
                 #0.1;
                 check(TX_VALID === 1 && TX_DATA === wanted, "Message character mismatch");
                 check(rx_ready === 0 && prog_rx_valid === 0 &&
-                      key_rx_valid === 0 && data_rx_valid === 0, "RX opened during notification");
+                      cpu_rx_valid === 0 && data_rx_valid === 0, "RX opened during notification");
                 if (length == 15)
                     check(prog_en === 1, "Programmer was disabled during start notification");
                 if (index == 0 || index == length-1) begin
@@ -207,11 +206,10 @@ module tb_router_btw_prog_cpu;
         work_enable = 0;
         rx_route = 0;
         fault = 0;
-        key_done = 0;
         data_done = 0;
         rx_valid = 0;
         prog_rx_ready = 1;
-        key_rx_ready = 1;
+        cpu_rx_ready = 1;
         data_rx_ready = 1;
         TX_READY = 0;
 
@@ -223,14 +221,12 @@ module tb_router_btw_prog_cpu;
         rx_route = 1;
         rx_valid = 1;
         #0.1;
-        check(key_en === PROGRAM_PRELOADED && key_rx_valid === PROGRAM_PRELOADED &&
+        check(cpu_rx_en === PROGRAM_PRELOADED && cpu_rx_valid === PROGRAM_PRELOADED &&
               rx_ready === PROGRAM_PRELOADED, "Unexpected receiver before first programming");
         @(negedge clk);
         rx_valid = 0;
-        key_done = 1;
         sample_edge;
         @(negedge clk);
-        key_done = 0;
         pass_test;
 
         // 2. Программатор открывается после стартовой строки, finish - один импульс.
@@ -245,7 +241,7 @@ module tb_router_btw_prog_cpu;
         check(mode === 1 && prog_en === 1, "Programmer was not enabled");
         rx_valid = 1;
         #0.1;
-        check(prog_rx_valid === 1 && key_rx_valid === 0 && data_rx_valid === 0 && rx_ready === 1,
+        check(prog_rx_valid === 1 && cpu_rx_valid === 0 && data_rx_valid === 0 && rx_ready === 1,
               "Programmer routing mismatch");
         @(negedge clk);
         prog_rx_ready = 0;
@@ -254,26 +250,27 @@ module tb_router_btw_prog_cpu;
         rx_valid = 0;
         prog_rx_ready = 1;
         complete_loading;
-        check(key_en === 0 && data_en === 0, "Old work enable opened the new session");
+        check(cpu_rx_en === 0 && data_en === 0, "Old work enable opened the new session");
         @(negedge clk);
         work_enable = 0;
         sample_edge;
         @(negedge clk);
         work_enable = 1;
         #0.1;
-        check(key_en === 1, "New CPU initialization did not arm input");
+        check(cpu_rx_en === 1, "New CPU initialization did not arm input");
         pass_test;
 
-        // 3. Рабочий маршрут удерживается, но кнопка принудительно отменяет кадр.
-        begin_test("FORCED PROGRAM ENTRY DURING KEY FRAME");
+        // 3. CPU закрывает свой маршрут сам; кнопка программатора отменяет текущий ввод.
+        begin_test("FORCED PROGRAM ENTRY DURING CPU INPUT");
         rx_valid = 1;
         sample_edge;
         @(negedge clk);
         rx_valid = 0;
-        rx_route = 2;
+        rx_route = 0;
         work_enable = 0;
         #0.1;
-        check(key_en === 1 && data_en === 0, "Owner changed before the program button");
+        check(cpu_rx_en === 0 && data_en === 0 && rx_ready === 0,
+              "CPU route did not close on PAUSE");
         rx_valid = 1;
         press_button;
         expect_programmer_reset;
@@ -293,18 +290,19 @@ module tb_router_btw_prog_cpu;
         rx_route = 1;
         rx_valid = 0;
         #0.1;
-        check(data_en === 1 && key_en === 0, "Data owner was not retained");
+        check(data_en === 1 && cpu_rx_en === 0 && data_active === 1, "Data owner was not retained");
         data_done = 1;
         sample_edge;
         @(negedge clk);
         data_done = 0;
         #0.1;
+        check(data_active === 0, "Completed DATA remained active");
         // Даже заранее выбранный следующий маршрут ждёт PAUSE после конца кадра.
         rx_valid = 1;
         #0.1;
         repeat (3) begin
-            check(key_en === 0 && data_en === 0 && rx_ready === 0 &&
-                  key_rx_valid === 0 && data_rx_valid === 0,
+            check(cpu_rx_en === 0 && data_en === 0 && rx_ready === 0 &&
+                  cpu_rx_valid === 0 && data_rx_valid === 0,
                   "Data completion opened the next route before PAUSE");
             sample_edge;
         end
@@ -314,12 +312,12 @@ module tb_router_btw_prog_cpu;
         @(negedge clk);
         rx_route = 1;
         #0.1;
-        check(key_en === 1 && data_en === 0 && rx_ready === 1 && key_rx_valid === 1,
+        check(cpu_rx_en === 1 && data_en === 0 && rx_ready === 1 && cpu_rx_valid === 1,
               "PAUSE did not release the next route");
         fault = 1;
         rx_valid = 1;
         #0.1;
-        check(rx_ready === 0 && prog_rx_valid === 0 && key_rx_valid === 0 &&
+        check(rx_ready === 0 && prog_rx_valid === 0 && cpu_rx_valid === 0 &&
               data_rx_valid === 0 && mode === 0, "Fault did not close RX or stopped CPU");
         pass_test;
 
@@ -337,8 +335,8 @@ module tb_router_btw_prog_cpu;
         end
         pass_test;
 
-        // 6. Завершение ключа закрывает старый маршрут до нового PAUSE.
-        begin_test("KEY COMPLETION WAITS FOR CPU PAUSE");
+        // 6. CPU принимает байты при выключенном рабочем тракте и закрывает маршрут через PAUSE.
+        begin_test("CPU RX BACKPRESSURE AND EXPLICIT PAUSE");
         reset_router;
         if (!PROGRAM_PRELOADED) begin
             press_button;
@@ -348,48 +346,37 @@ module tb_router_btw_prog_cpu;
             sample_edge;
         end
         @(negedge clk);
-        work_enable = 1;
+        work_enable = 0;
         rx_route = 1;
         rx_valid = 1;
-        sample_edge;
-        @(negedge clk);
-        rx_route = 0;
-        sample_edge;
-        check(key_en === 1 && key_rx_valid === 1,
-              "PAUSE interrupted an already started key frame");
-        @(negedge clk);
-        rx_route = 1;
-        key_done = 1;
-        sample_edge;
-        @(negedge clk);
-        key_done = 0;
+        cpu_rx_ready = 0;
         #0.1;
-        repeat (3) begin
-            check(key_en === 0 && data_en === 0 && rx_ready === 0 &&
-                  key_rx_valid === 0 && data_rx_valid === 0,
-                  "Old key route reopened after completion");
+        repeat (2) begin
+            check(cpu_rx_en === 1 && cpu_rx_valid === 1 && rx_ready === 0 && data_en === 0,
+                  "CPU route or backpressure depends on work enable");
             sample_edge;
         end
         @(negedge clk);
-        rx_route = 2;
+        cpu_rx_ready = 1;
+        #0.1;
+        check(rx_ready === 1, "CPU read did not acknowledge the FIFO byte");
         sample_edge;
-        check(rx_ready === 0 && data_en === 0,
-              "Direct KEY to DATA change bypassed PAUSE");
-        @(negedge clk);
-        work_enable = 0;
-        sample_edge;
-        @(negedge clk);
-        work_enable = 1;
-        sample_edge;
-        check(rx_ready === 0, "Work enable bypassed PAUSE");
         @(negedge clk);
         rx_route = 0;
+        #0.1;
+        check(cpu_rx_en === 0 && cpu_rx_valid === 0 && rx_ready === 0,
+              "PAUSE did not stop CPU input after a consumed byte");
         sample_edge;
         @(negedge clk);
         rx_route = 2;
         #0.1;
-        check(data_en === 1 && data_rx_valid === 1 && rx_ready === 1,
-              "New DATA route was not enabled after PAUSE");
+        check(data_en === 0 && rx_ready === 0, "Data route ignored disabled work input");
+        sample_edge;
+        @(negedge clk);
+        work_enable = 1;
+        #0.1;
+        check(data_en === 1 && data_rx_valid === 1 && rx_ready === 1 && cpu_rx_valid === 0,
+              "Data route did not start after work enable");
         pass_test;
 
         // 7. Незаконченные данные также не задерживают вход в программатор.
@@ -417,6 +404,7 @@ module tb_router_btw_prog_cpu;
         pass_test;
 
         $display("\nTESTS PASSED: %0d / %0d", PASSED, TESTS);
+        $display("TESTS=%0d PASSED=%0d", TESTS, PASSED);
         $display("ALL PASS: router_btw_prog_cpu; %0d scenarios; preloaded=%0d", PASSED, PROGRAM_PRELOADED);
         $finish;
     end
